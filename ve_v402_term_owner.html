@@ -7650,15 +7650,21 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       help.appendChild(d);
     }
 
-    engine.__gameAdapterPatch = {
+    const modulePatch = {
       patchId: PATCH_ID,
       appliedAt: new Date().toISOString(),
       originals,
       registry
     };
-    engine.gameAdapterId = "built_in_test_game";
-    engine.gameAdapter = registry[engine.gameAdapterId];
-    engine.gameAdapterMeta = adapterMeta(engine.gameAdapter);
+    engine.__modulePatch = modulePatch;
+    engine.__gameAdapterPatch = modulePatch;
+
+    engine.moduleId = "built_in_test_game";
+    engine.module = registry[engine.moduleId];
+    engine.moduleMeta = adapterMeta(engine.module);
+    engine.gameAdapterId = engine.moduleId;
+    engine.gameAdapter = engine.module;
+    engine.gameAdapterMeta = engine.moduleMeta;
 
     engine.listGameAdapters = function(){
       return Object.values(registry).map(a=>adapterMeta(a));
@@ -7666,7 +7672,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
     engine.getGameAdapterStatus = function(){
       return {
         patchId: PATCH_ID,
-        current: adapterMeta(this.gameAdapter),
+        current: adapterMeta(this.module || this.gameAdapter),
         adapters: this.listGameAdapters(),
         manifestLine: engineManifestLine(this),
         releaseVersion: (window.__VECTOR_VERSION_HARMONIZER_V290__ && window.__VECTOR_VERSION_HARMONIZER_V290__.releaseVersion) || null
@@ -7692,15 +7698,18 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       opts = opts || {};
       const target = registry[id];
       if(!target) return {ok:false, error:`unknown adapter: ${id}`};
-      if(this.gameAdapterId === id && !opts.force){
+      if((this.moduleId || this.gameAdapterId) === id && !opts.force){
         return {ok:true, unchanged:true, current:adapterMeta(target)};
       }
       if(this.replay && typeof this.replay.stopPlayback === "function") this.replay.stopPlayback();
       if(this.replay && typeof this.replay.stopRecording === "function") this.replay.stopRecording();
       if(this.soak && this.soak.active && typeof this.soak.stop === "function") this.soak.stop("game-switch");
-      this.gameAdapter = target;
-      this.gameAdapterId = id;
-      this.gameAdapterMeta = adapterMeta(target);
+      this.module = target;
+      this.moduleId = id;
+      this.moduleMeta = adapterMeta(target);
+      this.gameAdapter = this.module;
+      this.gameAdapterId = this.moduleId;
+      this.gameAdapterMeta = this.moduleMeta;
       if(opts.reset !== false){
         const seed = (Number.isFinite(opts.seed) ? (opts.seed>>>0) : (this.seed>>>0));
         this.resetRun(seed);
@@ -7710,7 +7719,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
           window.__VECTOR_CLASSIFIER_V281__.clearLocks();
         }
       }catch(_){}
-      return {ok:true, current:this.gameAdapterMeta};
+      return {ok:true, current:this.moduleMeta || this.gameAdapterMeta};
     };
     engine.loadGameAdapter = engine.switchGameAdapter;
     engine.adapterContracts = function(){
@@ -7726,7 +7735,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
     };
 
     engine.resetRun = function(seed){
-      const ad = this.gameAdapter || registry["built_in_test_game"];
+      const ad = this.module || this.gameAdapter || registry["built_in_test_game"];
       if(ad && ad.delegateOriginal){
         return originals.resetRun.call(this, seed);
       }
@@ -8112,8 +8121,8 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
  */
   function patchEngine(engine){
     if(!engine) return false;
-    if(engine.__gameAdapterPhase2V310Applied) return true;
-    const patchMeta = engine.__gameAdapterPatch;
+    if(engine.__modulePhase2V310Applied || engine.__gameAdapterPhase2V310Applied) return true;
+    const patchMeta = engine.__modulePatch || engine.__gameAdapterPatch;
     if(!patchMeta || !patchMeta.registry){
       return false; // phase1 not installed yet
     }
@@ -8123,7 +8132,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
     const prevList = engine.listGameAdapters;
     const prevStatus = engine.getGameAdapterStatus;
 
-    engine.__gameAdapterPhase2V310 = {
+    engine.__modulePhase2V310 = {
       patchId: PATCH_ID,
       installedAt: nowIso(),
       bootKey: BOOT_KEY,
@@ -8132,6 +8141,8 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       lastValidation: null,
       lastBootRestore: null
     };
+
+    engine.__gameAdapterPhase2V310 = engine.__modulePhase2V310;
 
     function readBootConfig(){
       try{
@@ -8163,7 +8174,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
     function callLifecycle(ad, method, ctx){
       if(!ad || typeof ad[method] !== "function") return {ok:true, skipped:true};
       const res = safeCall(ad[method], ad, [ctx]);
-      engine.__gameAdapterPhase2V310.lastLifecycleEvent = {
+      engine.__modulePhase2V310.lastLifecycleEvent = {
         at: nowIso(),
         method,
         adapter: adapterMeta(ad),
@@ -8180,7 +8191,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       const ad = (typeof idOrAdapter === "string") ? registry[idOrAdapter] : idOrAdapter;
       const result = validateAdapterObject(ad);
       result.manifestLine = getRuntimeManifestLine();
-      engine.__gameAdapterPhase2V310.lastValidation = result;
+      engine.__modulePhase2V310.lastValidation = result;
       return result;
     };
 
@@ -8207,10 +8218,10 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       if(!id) return {ok:false, error:"missing adapter id"};
       if(!registry[id]) return {ok:false, error:`unknown adapter: ${id}`};
       if(id === "built_in_test_game") return {ok:false, error:"cannot unregister built_in_test_game"};
-      if(this.gameAdapterId === id && !opts.force){
+      if((this.moduleId || this.gameAdapterId) === id && !opts.force){
         return {ok:false, error:"cannot unregister currently active adapter without force"};
       }
-      if(this.gameAdapterId === id && opts.force){
+      if((this.moduleId || this.gameAdapterId) === id && opts.force){
         const fallback = registry["built_in_test_game"] ? "built_in_test_game" : Object.keys(registry)[0];
         if(!fallback) return {ok:false, error:"no fallback adapter available"};
         const sw = this.switchGameAdapter(fallback, {reset:true, reason:"unregister-force-fallback"});
@@ -8234,12 +8245,12 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
         count: ids.length,
         ids,
         adapters,
-        activeId: this.gameAdapterId || null
+        activeId: this.moduleId || this.gameAdapterId || null
       };
     };
 
     engine.setGameAdapterBoot = function(enabled, adapterId){
-      const id = adapterId ? String(adapterId) : (this.gameAdapterId || null);
+      const id = adapterId ? String(adapterId) : (this.moduleId || this.gameAdapterId || null);
       if(enabled && id && !registry[id]){
         return {ok:false, error:`unknown adapter for boot config: ${id}`};
       }
@@ -8257,17 +8268,17 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       const cfg = readBootConfig();
       if(!cfg.enabled || !cfg.adapterId){
         const out = {ok:true, skipped:true, reason:"boot adapter disabled or empty", config:cfg};
-        engine.__gameAdapterPhase2V310.lastBootRestore = out;
+        engine.__modulePhase2V310.lastBootRestore = out;
         return out;
       }
       if(!registry[cfg.adapterId]){
         const out = {ok:false, skipped:true, reason:"boot adapter not registered", config:cfg};
-        engine.__gameAdapterPhase2V310.lastBootRestore = out;
+        engine.__modulePhase2V310.lastBootRestore = out;
         return out;
       }
       const res = this.switchGameAdapter(cfg.adapterId, Object.assign({reset:true, force:false, reason:"boot-restore"}, opts));
       const out = {ok:!!(res && res.ok), switchResult:res, config:cfg};
-      engine.__gameAdapterPhase2V310.lastBootRestore = out;
+      engine.__modulePhase2V310.lastBootRestore = out;
       return out;
     };
 
@@ -8287,15 +8298,15 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
         phase2PatchId: PATCH_ID,
         bootAdapter: boot,
         registry: reg,
-        lifecycle: this.__gameAdapterPhase2V310.lastLifecycleEvent,
-        lastValidation: this.__gameAdapterPhase2V310.lastValidation
+        lifecycle: this.__modulePhase2V310.lastLifecycleEvent,
+        lastValidation: this.__modulePhase2V310.lastValidation
       });
     };
 
     engine.switchGameAdapter = function(id, opts){
       opts = opts || {};
-      const oldAdapter = this.gameAdapter;
-      const oldMeta = this.gameAdapterMeta ? Object.assign({}, this.gameAdapterMeta) : adapterMeta(oldAdapter);
+      const oldAdapter = this.module || this.gameAdapter;
+      const oldMeta = this.moduleMeta ? Object.assign({}, this.moduleMeta) : (this.gameAdapterMeta ? Object.assign({}, this.gameAdapterMeta) : adapterMeta(oldAdapter));
       if(oldAdapter && oldAdapter.id === id && !opts.force){
         const unchanged = prevSwitch.call(this, id, opts);
         return Object.assign({}, unchanged, { lifecycle:{skipped:true, reason:"unchanged"} });
@@ -8307,12 +8318,12 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
 
       const result = prevSwitch.call(this, id, opts);
       if(result && result.ok){
-        const newAdapter = this.gameAdapter;
+        const newAdapter = this.module || this.gameAdapter;
         callLifecycle(newAdapter, "onActivate", {
           engine:this, reason: opts.reason || "switch", prevAdapter: oldMeta
         });
         if(opts.persistBootOnManualSwitch){
-          this.setGameAdapterBoot(true, this.gameAdapterId);
+          this.setGameAdapterBoot(true, this.moduleId || this.gameAdapterId);
         }
       } else {
         // If switch fails, we intentionally do not reactivate old adapter hook automatically.
@@ -8321,7 +8332,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       try{ this.updatePills(); }catch(_){}
       return result;
     };
-    engine.__gameAdapterPhase2V310.switchWrapped = true;
+    engine.__modulePhase2V310.switchWrapped = true;
     engine.__switchGameAdapterSourceUnifiedV334 = true;
 
     engine.adapterContracts = function(){
@@ -8529,14 +8540,14 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
             }catch(_){ }
           }
           if(!ids.length || typeof engine.switchGameAdapter !== "function") return;
-          const idx = Math.max(0, ids.indexOf(engine.gameAdapterId));
+          const idx = Math.max(0, ids.indexOf(engine.moduleId || engine.gameAdapterId));
           const next = ids[(idx + 1) % ids.length];
           console.info("[GameAdapter v3.3.8] cycle", engine.switchGameAdapter(next, {reset:true, reason:"hotkey-cycle"}));
           return;
         }
 
         if(code === "Digit4"){
-          const id = engine.gameAdapterId || "built_in_test_game";
+          const id = engine.moduleId || engine.gameAdapterId || "built_in_test_game";
           if(typeof engine.selfTestGameAdapter !== "function") return;
           const rep = engine.selfTestGameAdapter(id);
           console.info(`[${PATCH_ID}] selfTest(${id})`, rep);
@@ -8553,8 +8564,10 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
       sourceConsolidated: true,
       keys: ["Shift+1","Shift+2","Shift+3","Shift+4"]
     };
-    engine.__gameAdapterPhase2V310HotkeyHandler = null;
-    engine.__gameAdapterPhase2V310HotkeySuppressedV324 = true;
+    engine.__modulePhase2HotkeyHandlerV310 = null;
+    engine.__modulePhase2HotkeySuppressedV324 = true;
+    engine.__gameAdapterPhase2V310HotkeyHandler = engine.__modulePhase2HotkeyHandlerV310;
+    engine.__gameAdapterPhase2V310HotkeySuppressedV324 = engine.__modulePhase2HotkeySuppressedV324;
 
     // Try one-time boot restore (non-fatal)
     try{
@@ -8567,6 +8580,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
     }
 
     try{ engine.updatePills(); }catch(_){}
+    engine.__modulePhase2V310Applied = true;
     engine.__gameAdapterPhase2V310Applied = true;
     return true;
   }
@@ -8580,7 +8594,7 @@ if(!Engine.prototype.__ownershipHelpersSourceUnifiedV339){
 
   function installWhenReady(){
     const eng = window.__VECTOR_ENGINE__;
-    if(eng && eng.__gameAdapterPatch){
+    if(eng && (eng.__modulePatch || eng.__gameAdapterPatch)){
       try{
         const ok = patchEngine(eng);
         if(ok) return;
